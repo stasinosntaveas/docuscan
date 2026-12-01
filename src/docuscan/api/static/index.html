@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DocuScan</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#17202a; --muted:#5d6b7a; --line:#e2e6ea; --accent:#2457d6; --ok:#1f8a4c; --warn:#b26a00; --err:#c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1318; --card:#171c23; --ink:#e7ecf1; --muted:#9aa7b4; --line:#2a323c; --accent:#6c93ff; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:14px 24px; border-bottom:1px solid var(--line); background:var(--card); }
+  header b { font-size:18px; } header span { color:var(--muted); font-size:13px; }
+  main { max-width:1100px; margin:24px auto; padding:0 16px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  input, select, button { font:inherit; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; } button.secondary { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  #drop { border:2px dashed var(--line); border-radius:10px; padding:36px; text-align:center; color:var(--muted); cursor:pointer; }
+  #drop.over { border-color:var(--accent); color:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:14px; } td, th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; border:1px solid var(--line); }
+  .ok { color:var(--ok); } .warning { color:var(--warn); } .error { color:var(--err); } .info { color:var(--muted); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; } @media (max-width:800px){ .grid2 { grid-template-columns:1fr; } }
+  .muted { color:var(--muted); } code { font-size:13px; } td input { width:100%; padding:4px 6px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header><div><b>DocuScan</b> <span>AI invoice &amp; receipt scanner</span></div><div id="who" class="muted"></div></header>
+<main>
+  <section class="card" id="auth">
+    <h2>Connect</h2>
+    <div class="row">
+      <input id="apikey" placeholder="API key (dsk_…)" size="44">
+      <button onclick="useKey()">Use key</button>
+      <span class="muted">or</span>
+      <input id="email" placeholder="email"> <input id="password" type="password" placeholder="password">
+      <button class="secondary" onclick="login()">Log in</button>
+      <input id="company" placeholder="company (signup)"> <button class="secondary" onclick="signup()">Sign up</button>
+    </div>
+    <p id="authmsg" class="muted"></p>
+  </section>
+
+  <section class="card">
+    <h2>Scan a document</h2>
+    <div id="drop">Drop a PDF, photo or scan here, or click to choose a file</div>
+    <input id="file" type="file" class="hidden" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp,.txt">
+    <p id="status" class="muted"></p>
+  </section>
+
+  <section class="card hidden" id="resultCard">
+    <div class="row" style="justify-content:space-between"><h2 id="resTitle">Result</h2><div><button class="secondary" onclick="saveCorrections()">Save corrections</button></div></div>
+    <div class="grid2">
+      <div><table id="fields"></table></div>
+      <div><div id="issues"></div><h2 style="margin-top:16px">Line items</h2><table id="items"></table></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between"><h2>Recent documents</h2>
+      <div class="row"><button class="secondary" onclick="refresh()">Refresh</button><button class="secondary" onclick="exportCsv()">Export CSV</button></div></div>
+    <table id="docs"></table>
+    <p id="usage" class="muted"></p>
+  </section>
+</main>
+<script>
+let token = localStorage.getItem("docuscan_token") || "";
+let current = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c]));
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({}, opts.headers || {}, token ? {Authorization: "Bearer " + token} : {});
+  const r = await fetch(path, opts);
+  if (r.status === 204) return null;
+  const ct = r.headers.get("content-type") || "";
+  const body = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((body && body.detail && (body.detail.message || body.detail)) || r.statusText);
+  return body;
+}
+function setToken(t) { token = t; try { localStorage.setItem("docuscan_token", t); } catch (e) {} whoami(); }
+function useKey() { setToken($("apikey").value.trim()); }
+async function login() {
+  try { const r = await api("/v1/auth/login", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({email:$("email").value, password:$("password").value})}); setToken(r.access_token); }
+  catch (e) { $("authmsg").textContent = e.message; }
+}
+async function signup() {
+  try { const r = await api("/v1/auth/signup", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({company:$("company").value || "My company", email:$("email").value, password:$("password").value})});
+        setToken(r.access_token); $("authmsg").innerHTML = "Account created. Your API key (shown once): <code>" + esc(r.api_key) + "</code>"; }
+  catch (e) { $("authmsg").textContent = e.message; }
+}
+async function whoami() {
+  if (!token) return;
+  try { const me = await api("/v1/me");
+        $("who").textContent = me.tenant.name + " · " + me.tenant.plan + " plan · " + me.usage.pages_this_month + "/" + (me.usage.monthly_quota ?? "∞") + " pages";
+        refresh(); }
+  catch (e) { $("who").textContent = "not connected"; }
+}
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
+$("file").onchange = (e) => e.target.files[0] && upload(e.target.files[0]);
+
+async function upload(file) {
+  $("status").textContent = "Scanning " + file.name + "…";
+  const fd = new FormData(); fd.append("file", file);
+  try { const d = await api("/v1/documents", {method:"POST", body: fd}); $("status").textContent = ""; show(d); refresh(); whoami(); }
+  catch (e) { $("status").textContent = "Error: " + e.message; }
+}
+function show(d) {
+  current = d; const r = d.result; if (!r) return;
+  $("resultCard").classList.remove("hidden");
+  $("resTitle").innerHTML = esc(d.filename) + " · <span class='pill'>" + esc(r.doc_type) + " " + Math.round(r.classification.confidence*100) + "%</span> " +
+    (d.needs_review ? "<span class='pill warning'>needs review</span>" : "<span class='pill ok'>confidence " + Math.round(r.confidence*100) + "%</span>");
+  const names = ["vendor_name","customer_name","document_number","issue_date","due_date","subtotal","tax","tax_rate","total","currency","payment_terms","iban","vendor_tax_id","opening_balance","closing_balance","period_start","period_end"];
+  const all = [...new Set([...names.filter(n => r.fields[n] || ["vendor_name","document_number","issue_date","total"].includes(n)), ...Object.keys(r.fields)])];
+  $("fields").innerHTML = "<tr><th>Field</th><th>Value</th><th>Conf.</th></tr>" + all.map(n => {
+    const f = r.fields[n] || {}; return `<tr><td>${esc(n)}</td><td><input data-field="${esc(n)}" value="${esc(f.value)}"></td><td class="muted">${f.confidence != null ? Math.round(f.confidence*100)+"%" : ""}</td></tr>`; }).join("");
+  $("issues").innerHTML = (r.issues.length ? r.issues : [{severity:"ok", message:"No issues found."}]).map(i => `<div class="${esc(i.severity)}">● ${esc(i.message)}</div>`).join("");
+  $("items").innerHTML = "<tr><th>Description</th><th>Qty</th><th>Unit</th><th>Amount</th></tr>" + r.line_items.map(i => `<tr><td>${esc(i.date ? i.date + " " : "")}${esc(i.description)}</td><td>${esc(i.quantity ?? "")}</td><td>${esc(i.unit_price ?? "")}</td><td>${esc(i.amount)}</td></tr>`).join("");
+}
+async function saveCorrections() {
+  if (!current) return; const fields = {};
+  document.querySelectorAll("#fields input").forEach(inp => {
+    const n = inp.dataset.field, old = current.result.fields[n] ? String(current.result.fields[n].value) : "";
+    if (inp.value !== old) { const num = Number(inp.value); fields[n] = inp.value === "" ? null : (["subtotal","tax","total","tax_rate","opening_balance","closing_balance"].includes(n) && !isNaN(num) ? num : inp.value); }
+  });
+  const d = await api("/v1/documents/" + current.id, {method:"PATCH", headers:{"Content-Type":"application/json"}, body: JSON.stringify({fields})});
+  show(d); refresh();
+}
+async function refresh() {
+  if (!token) return;
+  const r = await api("/v1/documents?limit=25");
+  $("docs").innerHTML = "<tr><th>File</th><th>Type</th><th>Status</th><th>Confidence</th><th>Created</th></tr>" + r.items.map(d =>
+    `<tr onclick="openDoc('${esc(d.id)}')" style="cursor:pointer"><td>${esc(d.filename)}</td><td>${esc(d.doc_type ?? "")}</td><td>${esc(d.status)} ${d.needs_review ? "<span class='pill warning'>review</span>" : ""}</td><td>${d.confidence != null ? Math.round(d.confidence*100)+"%" : ""}</td><td class="muted">${esc((d.created_at||"").slice(0,16).replace("T"," "))}</td></tr>`).join("");
+  const u = await api("/v1/usage"); $("usage").textContent = `This month: ${u.documents} documents, ${u.pages} pages (quota ${u.monthly_quota ?? "unlimited"}).`;
+}
+async function openDoc(id) { show(await api("/v1/documents/" + id)); window.scrollTo({top:0, behavior:"smooth"}); }
+async function exportCsv() {
+  const r = await fetch("/v1/documents/export?format=csv", {headers:{Authorization:"Bearer " + token}});
+  const blob = await r.blob(); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "docuscan-export.csv"; a.click();
+}
+whoami();
+</script>
+</body>
+</html>
