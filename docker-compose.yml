@@ -1,0 +1,37 @@
+# Production-like stack: API + PostgreSQL. Usage:
+#   cp .env.example .env   # then set DOCUSCAN_SECRET_KEY and DOCUSCAN_ADMIN_TOKEN
+#   docker compose up -d --build
+services:
+  api:
+    build: .
+    image: docuscan:latest
+    env_file: .env
+    environment:
+      DOCUSCAN_DATABASE_URL: postgresql+psycopg://docuscan:${POSTGRES_PASSWORD:-docuscan}@db:5432/docuscan
+      DOCUSCAN_STORAGE_DIR: /data/files
+    ports:
+      - "8000:8000"
+    volumes:
+      - files:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: docuscan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-docuscan}
+      POSTGRES_DB: docuscan
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docuscan"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  files:
+  pgdata:
